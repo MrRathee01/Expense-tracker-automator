@@ -1,0 +1,12 @@
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+*.sqlite
+!/expense_tracker.sqlite
+*.db
+logs/*.log
+reports/
+data/*.xlsx
+data/ground_truth.csv
