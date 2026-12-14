@@ -2,7 +2,7 @@
 
 Welcome! This guide explains what the project does, how to start it, and how to make sense of the results. You do not need to understand Python before trying the basic steps.
 
-> **Please note:** This is a learning project. All supplied company, employee, and expense data is made up. The current categoriser uses written rules; it does not call an AI service. Do not rely on it as a production finance or fraud-detection system.
+> **Please note:** This is a learning project and all supplied company, employee, and expense data is made up. The normal categoriser uses written rules. The upload page also has an optional AI fallback that is off by default; if enabled, low-confidence vendor names and descriptions are sent to a third-party provider. Do not use it with confidential data or rely on it as a production finance or fraud-detection system.
 
 ## 1. What did we build?
 
@@ -28,6 +28,7 @@ Think of it as a helpful first-pass assistant. It does not decide whether a flag
 | `pipeline.py` | Runs the data through the project and saves results |
 | `clean.py` | Recognises common column-name variations, parses dates and amounts, and standardises vendors |
 | `categorise.py` | Suggests a category from known vendor and description rules |
+| `llm_categorise.py` | Optionally asks an AI provider to review low-confidence categories |
 | `anomalies.py` | Checks for possible duplicates, high amounts, weekend claims, and other rules |
 | `custom_checks.py` | Applies safe, user-defined checks to uploaded data |
 | `chart_config.py` | Validates that a custom chart fits the fields in an upload |
@@ -37,12 +38,13 @@ Think of it as a helpful first-pass assistant. It does not decide whether a flag
 | `review.py` | Saves your approve, change, or reject decision |
 | `measure.py` | Compares sample predictions with the sample answer key |
 | `benchmark.py` | Calculates a time comparison from a manual time that you provide |
+| `prepare_accuracy_samples.py` | Creates separate blank worksheets for calibration and blind evaluation |
+| `evaluate_categorisation.py` | Scores rules-only and optional rules-plus-AI predictions |
+| `prepare_benchmark_sample.py` | Creates the fixed 100-row synthetic timing workbook |
 | `tests/` | Small automated checks for important parts of the code |
 | `sql/` | Example questions you can ask the database |
-| `USER_GUIDE.md` | Short operator instructions |
-| `ROADMAP.md` | Project milestones and build plan |
-
-The file `RunExpenseCheck.bas` contains VBA code for an Excel button, but an Excel macro-enabled workbook (`Tracker.xlsm`) is **not included yet**. You can run the Python pipeline directly using the instructions below.
+| `USER_GUIDE.md` | Local-only operator notes; not included in the public repository |
+| `ROADMAP.md` | Local-only planning notes; not included in the public repository |
 
 ## 3. Start the project
 
@@ -65,6 +67,16 @@ Install the project's packages into that environment:
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+### Optional: configure AI suggestions
+
+The app does not need an API key unless you choose to use AI. To configure one locally, create the secrets file:
+
+```powershell
+notepad .streamlit\secrets.toml
+```
+
+Add your `LLM_API_KEY` and `LLM_MODEL`; `LLM_BASE_URL` is optional for an OpenAI-compatible provider. Before AI categorisation, the app copies these secret values into its runtime environment. `.streamlit\secrets.toml` is ignored by Git; never commit a real key. For a hosted app, add the same settings to the hosting provider's secrets page. Set a spending limit on the provider key.
 
 The virtual environment is a private set of Python tools for this project. You can use its Python directly as shown, so activating it is optional.
 
@@ -156,10 +168,11 @@ Use the Month and Department filters to narrow the dashboard. Use **Refresh data
 4. Open **Dataset profile and check availability** to see detected fields and which built-in checks those fields support. Checks that need missing columns are disabled.
 5. In **Add a custom check**, choose a name, field, condition, and value. You can combine up to three conditions that must all match. You can edit, switch off, or remove your custom checks. The builder does not run code you type.
 6. In **Choose review and anomaly checks**, uncheck any available built-in check you do not want to run, set the confidence threshold, and adjust numeric thresholds if needed.
-7. Select **Process dataset**. A status panel shows the current step and progress through row-based work. File reading shows a running status rather than a made-up percentage.
-8. Review the run summary and review queue.
-9. Use **Build or change charts** to add charts from your file's fields, select axes and grouping, and choose sum, average, or count. Charts can be edited, reordered, removed, and filtered by review status or anomaly/custom check.
-10. Download the filtered results with **Export final report** if needed.
+7. Leave the AI consent box unchecked for rules-only processing. If you opt in, read the disclosure first: only low-confidence vendor names and descriptions are sent to the configured provider, but those details leave this app. The upload screen limits requests to at most 200 unique pairs. The provider may charge for requests.
+8. Select **Process dataset**. A status panel shows the current step and progress through row-based work. File reading shows a running status rather than a made-up percentage.
+9. Review the run summary and review queue. AI confidence is a model-reported score, not a calibrated probability; low-confidence rows and flagged rows still need human review.
+10. Use **Build or change charts** to add charts from your file's fields, select axes and grouping, and choose sum, average, or count. Charts can be edited, reordered, removed, and filtered by review status or anomaly/custom check.
+11. Download the filtered results with **Export final report** if needed.
 
 The upload dashboard suggests charts when it finds suitable fields. Spend in different currencies is kept separate in charts. The dashboard also shows how many queued rows were triggered by low confidence only, anomaly checks only, or both. Its per-check counts can overlap: one expense can match multiple checks. In **Review queue**, select an expense to see the suggested category reason and plain-language reasons for every check that matched. These are review hints, not proof of wrongdoing.
 
@@ -170,6 +183,7 @@ When a file contains more than one currency, the dashboard shows amounts separat
 ### What happens to an uploaded file?
 
 - Upload processing and review decisions are held in the active Streamlit browser session. They are not written to the sample SQLite database or saved as project files.
+- If you explicitly enable AI, only the low-confidence vendor names and descriptions selected for categorisation are sent to the configured third-party provider. The provider may retain or process that data under its own terms.
 - A new session, such as after refreshing the page, returns to the sample view. Upload data and its review decisions are not restored.
 - Each visitor has a separate session, so one visitor's dashboard does not display another visitor's upload.
 - This is session separation, not account sign-in. If the app is deployed, anyone who can open its URL may use it and upload their own separate data. The app has not yet been deployed or reviewed for confidential financial data.
@@ -189,13 +203,13 @@ For sample data, review decisions are recorded in the database. For an uploaded 
 
 The project uses these categories: Travel, Meals, Software, Office Supplies, Utilities, Marketing, Training, and Other.
 
-The current categoriser is rule-based:
+The default categoriser is rule-based:
 
 - A recognised vendor can produce a high-confidence category suggestion.
 - Otherwise, words in the description may be matched to a category.
 - If neither provides a clear match, the suggestion is `Other` with lower confidence.
 
-Confidence is a score attached to the rule's suggestion. It is not a proven probability that the category is right. For uploaded data, rows below the confidence threshold you selected, or rows with at least one enabled anomaly flag, are sent for review.
+When AI is off, confidence comes from the vendor or description rule. When AI is on, low-confidence rows may receive a model-suggested category and model-reported confidence. Neither score is a proven probability that the category is right. For uploads, rows below the selected threshold or rows with at least one enabled anomaly flag are sent for review.
 
 Examples of flag names and their default checks:
 
@@ -233,13 +247,49 @@ This writes files under `reports`:
 
 These measurements are meaningful only when the generated sample is compared with its matching `ground_truth.csv`. Do not use the generated answer key to evaluate real expenses.
 
-The timing script needs a manual time measured by you. For example, if you actually timed yourself taking 15 minutes (900 seconds) to review 100 rows by hand:
+### Blind rules-versus-AI evaluation
+
+Create separate 40-row calibration and 160-row evaluation templates:
 
 ```powershell
-.\.venv\Scripts\python.exe benchmark.py --manual-seconds 900
+.\.venv\Scripts\python.exe prepare_accuracy_samples.py
 ```
 
-It compares that number with the latest pipeline runtime. The script does not measure your manual work. Only report the result as a real time saving if your manual timing and automated comparison use the same sample size and include comparable review effort.
+Fill `manual_category` in both files by looking only at the vendor and description, without viewing predictions. Use one of: Travel, Meals, Software, Office Supplies, Utilities, Marketing, Training, or Other. Keep the calibration and evaluation files separate. To score the rules baseline without an API call:
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_categorisation.py
+```
+
+For an AI comparison, first configure local Streamlit secrets, review the data-sharing warning, then run:
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_categorisation.py --with-llm --threshold 0.80
+```
+
+This sends vendor names and descriptions with rule confidence below 0.95 from both samples to the provider to build a calibration curve; it does not send the manual labels. It makes live requests and may incur charges. Check `reports\threshold_calibration.csv` to choose a review threshold from the separate calibration sample, then use that threshold when reporting the held-out comparison. Results are synthetic and are not real-world accuracy guarantees.
+
+### Fair 100-row timing comparison
+
+Create one fixed 100-row sample and use that exact workbook for both the manual and automated workflows:
+
+```powershell
+.\.venv\Scripts\python.exe prepare_benchmark_sample.py
+```
+
+Time the manual cleaning, categorisation, and checking of `data\benchmark_100.xlsx`. Then run the automated pipeline on the same workbook and note the `batch_id` printed in its result:
+
+```powershell
+.\.venv\Scripts\python.exe pipeline.py --input data\benchmark_100.xlsx
+```
+
+Measure the human review time for that run, then enter all the measured values:
+
+```powershell
+.\.venv\Scripts\python.exe benchmark.py --batch-id <id> --manual-rows 100 --manual-seconds <manual-seconds> --review-seconds <review-seconds>
+```
+
+The script refuses mismatched row counts, adds the automated review time to pipeline time, and writes `reports\timing.json`. It does not time the manual work for you. Only report a time-saving figure if the same 100 rows and comparable tasks were actually timed.
 
 ## 9. Common problems
 

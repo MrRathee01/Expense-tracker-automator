@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import html
+import os
 import uuid
 from datetime import date
 from pathlib import Path
@@ -9,6 +10,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -31,6 +33,20 @@ st.set_page_config(
     page_icon="💳",
     layout="wide",
 )
+
+
+def _llm_settings_from_streamlit_secrets() -> dict[str, str]:
+    try:
+        secrets = st.secrets
+    except StreamlitSecretNotFoundError:
+        return {}
+    settings = {
+        "LLM_API_KEY": str(secrets.get("LLM_API_KEY", "") or "").strip(),
+        "LLM_MODEL": str(secrets.get("LLM_MODEL", "") or "").strip(),
+        "LLM_BASE_URL": str(secrets.get("LLM_BASE_URL", "") or "").strip(),
+    }
+    os.environ.update(settings)
+    return {key: os.environ[key] for key in settings}
 
 
 def _load_hero_image_data_uri() -> str:
@@ -1735,6 +1751,9 @@ def show_dashboard(
         conf_pct = min(max(conf_val * 100.0, 0.0), 100.0)
         conf_color = "#10b981" if conf_val >= 0.80 else ("#d97706" if conf_val >= 0.55 else "#e11d48")
         amount_display = format_amount(float(selected["amount"]), str(selected["currency"]))
+        suggestion_source = (
+            "AI model" if selected.get("source") == "llm" else "Rule-based"
+        )
         raw_flags = [f.strip() for f in str(selected["flags"] or "").split(",") if f.strip()]
         if raw_flags:
             flags_html = "".join(
@@ -1759,9 +1778,13 @@ def show_dashboard(
                   <div class="dossier-field-value">{html.escape(str(selected['category']))}</div>
                 </div>
                 <div>
-                  <div class="dossier-field-label">Model confidence</div>
+                  <div class="dossier-field-label">Suggestion confidence</div>
                   <div class="dossier-field-value">{conf_val:.2f} ({conf_pct:.0f}%)</div>
                   <div class="confidence-track"><div class="confidence-fill" style="width: {conf_pct:.1f}%; background: {conf_color};"></div></div>
+                </div>
+                <div>
+                  <div class="dossier-field-label">Suggestion source</div>
+                  <div class="dossier-field-value">{html.escape(suggestion_source)}</div>
                 </div>
                 <div>
                   <div class="dossier-field-label">Signal flags</div>
@@ -1772,6 +1795,11 @@ def show_dashboard(
             """,
             unsafe_allow_html=True,
         )
+        if selected.get("source") == "llm" and pd.notna(selected.get("rule_category")):
+            st.caption(
+                f"Before AI: rules suggested {selected['rule_category']} "
+                f"(confidence {float(selected['rule_confidence']):.2f})."
+            )
         st.write("**Why this row is in review:**")
         review_details = str(selected.get("review_details", "") or "").strip()
         if review_details:
@@ -1951,6 +1979,10 @@ if dataset_choice == "Upload a file":
             step=0.05,
             key=f"confidence_threshold_{fingerprint[:10]}",
         )
+        st.caption(
+            "When AI is enabled, suggestions below this threshold are sent for AI review; "
+            "rows still below it remain in the human review queue."
+        )
         checks["enabled_rules"] = []
         check_columns = st.columns(2)
         rule_help = {
@@ -2001,6 +2033,27 @@ if dataset_choice == "Upload a file":
         st.caption(
             "Thresholds use the numeric amounts as provided; mixed currencies are not converted."
         )
+    st.warning(
+        "Optional AI categorisation sends low-confidence vendor names and descriptions "
+        "to the configured third-party provider. Do not use it with confidential or "
+        "personally identifying data unless you have approval."
+    )
+    use_ai = st.checkbox(
+        "I understand and want AI suggestions for this upload",
+        value=False,
+        key=f"use_ai_{fingerprint[:10]}",
+    )
+    checks["use_ai"] = use_ai
+    llm_settings = _llm_settings_from_streamlit_secrets() if use_ai else {}
+    missing_llm_settings = use_ai and not (
+        str(llm_settings.get("LLM_API_KEY", "")).strip()
+        and str(llm_settings.get("LLM_MODEL", "")).strip()
+    )
+    if missing_llm_settings:
+        st.error(
+            "AI is enabled, but LLM_API_KEY or LLM_MODEL is missing from Streamlit secrets. "
+            "Add both settings or turn AI off."
+        )
     duplicate_mapping = len(
         [source for source in column_mapping.values() if source is not None]
     ) != len(set(source for source in column_mapping.values() if source is not None))
@@ -2016,6 +2069,7 @@ if dataset_choice == "Upload a file":
         disabled=(
             column_mapping["amount"] is None
             or duplicate_mapping
+            or missing_llm_settings
             or st.session_state.get("upload_processing", False)
         ),
     ):
@@ -2041,6 +2095,7 @@ if dataset_choice == "Upload a file":
                 assumed_currency,
                 checks=checks,
                 progress_callback=update_progress,
+                llm_settings=llm_settings,
             )
             result["fingerprint"] = fingerprint
             st.session_state["upload_results"] = result
@@ -2068,6 +2123,34 @@ if dataset_choice == "Upload a file":
         f"Processed {result['rows_processed']:,} of {result['rows_received']:,} rows; "
         f"{result['rows_rejected']:,} row(s) were rejected."
     )
+    if result.get("llm_stats") is not None:
+        llm_stats = result["llm_stats"]
+        st.info(
+            f"AI model {llm_settings['LLM_MODEL']} updated "
+            f"{llm_stats['rows_updated']:,} row(s) from "
+            f"{llm_stats['pairs_sent']:,} unique low-confidence pairs. "
+            f"{llm_stats['rows_still_low_confidence']:,} row(s) remain below the "
+            "selected threshold. "
+            "Model-reported confidence is not a calibrated probability."
+        )
+        if (
+            llm_stats["pairs_capped"]
+            or llm_stats["unresolved_pairs"]
+            or llm_stats["failed_batches"]
+            or llm_stats["malformed_items"]
+            or llm_stats["missing_answers"]
+        ):
+            st.warning(
+                f"{llm_stats['pairs_capped']:,} pair(s) were over the upload limit, "
+                f"{llm_stats['unresolved_pairs']:,} sent pair(s) received no usable "
+                f"answer ({llm_stats['malformed_items']:,} malformed item(s), "
+                f"{llm_stats['missing_answers']:,} missing answer(s)), and "
+                f"{len(llm_stats['failed_batches']):,} batch(es) failed. "
+                "Unresolved rows retain their rule-based suggestions and remain eligible "
+                "for review."
+            )
+            if llm_stats["failed_batches"]:
+                st.caption("AI request details: " + "; ".join(llm_stats["failed_batches"]))
     if result["rows_rejected"]:
         rejection_counts = (
             result["rejected"]["error"]

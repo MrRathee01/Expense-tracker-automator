@@ -1,3 +1,4 @@
+import argparse
 import json
 import logging
 import time
@@ -314,8 +315,17 @@ def run(input_path: str | Path = DATA_DIR / "messy_expenses.xlsx") -> dict:
         )
     logging.info("Pipeline completed: %s", report)
     print(json.dumps(report, indent=2))
+    engine.dispose()
     return report
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description="Clean, categorise, and check an expense workbook.")
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=DATA_DIR / "messy_expenses.xlsx",
+        help="Excel workbook to process (defaults to the bundled sample workbook).",
+    )
+    arguments = parser.parse_args()
+    run(arguments.input)

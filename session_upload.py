@@ -17,6 +17,7 @@ from anomalies import (
 from categorise import classify
 from clean import COLUMN_LABELS, REQUIRED_COLUMNS, clean_frame, normalize_expense_columns
 from custom_checks import apply_custom_checks, infer_field_type, validate_custom_rules
+from llm_categorise import categorise_with_llm, settings_from_mapping
 
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx"}
@@ -174,6 +175,7 @@ def process_upload(
     default_currency: str = "INR",
     checks: dict | None = None,
     progress_callback: Callable[[float, str], None] | None = None,
+    llm_settings: dict | None = None,
 ) -> dict:
     supplied_checks = checks or {}
     selected_checks = {**DEFAULT_UPLOAD_CHECKS, **supplied_checks}
@@ -230,6 +232,7 @@ def process_upload(
         "z_score_threshold": z_score_threshold,
         "missing_receipt_limit": missing_receipt_limit,
         "custom_rules": custom_rules,
+        "use_ai": bool(supplied_checks.get("use_ai", False)),
     }
 
     if progress_callback is not None:
@@ -269,6 +272,18 @@ def process_upload(
         [cleaned.reset_index(drop=True), pd.concat(prediction_chunks, ignore_index=True)],
         axis=1,
     )
+    llm_stats = None
+    if selected_checks["use_ai"]:
+        settings = settings_from_mapping(llm_settings or {})
+        if progress_callback is not None:
+            progress_callback(0.66, "Applying optional AI suggestions to uncertain categories...")
+        expenses, llm_stats = categorise_with_llm(
+            expenses,
+            threshold=confidence_threshold,
+            api_key=settings["api_key"],
+            model=settings["model"],
+            base_url=settings["base_url"],
+        )
 
     unused_columns = [
         column for column in source.columns
@@ -406,6 +421,7 @@ def process_upload(
         "default_currency": default_currency.strip().upper() or "UNKNOWN",
         "profile": profile,
         "settings": selected_checks,
+        "llm_stats": llm_stats,
         "review_breakdown": review_breakdown,
         "expenses": expenses,
         "rejected": rejected,

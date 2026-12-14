@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 .venv/
+.streamlit/secrets.toml
 *.pyc
 *.sqlite
 !/expense_tracker.sqlite
@@ -10,3 +11,6 @@ logs/*.log
 reports/
 data/*.xlsx
 data/ground_truth.csv
+data/accuracy_calibration.csv
+data/accuracy_evaluation.csv
+data/benchmark_100.xlsx

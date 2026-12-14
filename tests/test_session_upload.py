@@ -101,6 +101,53 @@ def test_upload_can_disable_all_review_triggers():
     assert result["review_breakdown"]["both"] == 0
 
 
+def test_upload_applies_opted_in_llm_results_before_review_routing(monkeypatch):
+    def fake_categorise(expenses, threshold, api_key, model, base_url):
+        assert threshold == 0.8
+        assert api_key == "test-key"
+        assert model == "test-model"
+        updated = expenses.copy()
+        updated.loc[1, "category"] = "Office Supplies"
+        updated.loc[1, "confidence"] = 0.91
+        updated.loc[1, "reason"] = "mock provider result"
+        updated.loc[1, "model"] = model
+        updated.loc[1, "source"] = "llm"
+        return updated, {
+            "rows_updated": 1,
+            "pairs_sent": 1,
+            "pairs_capped": 0,
+            "unresolved_pairs": 0,
+            "rows_still_low_confidence": 0,
+            "malformed_items": 0,
+            "missing_answers": 0,
+            "failed_batches": [],
+        }
+
+    monkeypatch.setattr("session_upload.categorise_with_llm", fake_categorise)
+    content = sample_frame().to_csv(index=False).encode("utf-8")
+
+    result = process_upload(
+        "expenses.csv",
+        content,
+        checks={
+            "use_ai": True,
+            "confidence_threshold": 0.8,
+            "enabled_rules": [],
+        },
+        llm_settings={
+            "LLM_API_KEY": "test-key",
+            "LLM_MODEL": "test-model",
+        },
+    )
+
+    expense = result["expenses"].iloc[1]
+    assert expense["category"] == "Office Supplies"
+    assert expense["status"] == "auto_approved"
+    assert expense["source"] == "llm"
+    assert result["settings"]["use_ai"] is True
+    assert result["llm_stats"]["rows_updated"] == 1
+
+
 def test_upload_runs_custom_checks_against_unmapped_source_columns():
     content = pd.DataFrame(
         {
