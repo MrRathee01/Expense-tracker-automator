@@ -14,7 +14,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-For beginner-friendly explanations and step-by-step usage, see [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md). For GitHub publishing and Streamlit Community Cloud deployment, see [ins.md](ins.md).
+For beginner-friendly explanations and step-by-step usage, see [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md).
 
 ## Commands
 
@@ -27,7 +27,6 @@ For beginner-friendly explanations and step-by-step usage, see [BEGINNER_GUIDE.m
 
 ## Project Map
 
-- `ROADMAP.md` - build plan and acceptance criteria
 - `generate_data.py` - seeded messy workbook and ground truth
 - `clean.py` - flexible column matching, validation, and cleaning
 - `categorise.py` - deterministic vendor and description rules
@@ -36,14 +35,13 @@ For beginner-friendly explanations and step-by-step usage, see [BEGINNER_GUIDE.m
 - `app.py` - Streamlit dashboard, session-only upload flow, and review queue
 - `expense_tracker.sqlite` - synthetic sample data used by the dashboard
 - `.streamlit/config.toml` - the Streamlit visual theme
+- `assets/hero_illustration.jpg` - the dashboard landing-page illustration
 - `session_upload.py` - validates and processes uploads in memory without saving them to SQLite
 - `custom_checks.py` - validates and applies declarative user-defined upload checks
 - `chart_config.py` - validates custom chart fields and aggregation choices
 - `review.py` - approval and audit service
-- `RunExpenseCheck.bas` - Excel VBA entry point
-- `USER_GUIDE.md` - operator guide
 - `BEGINNER_GUIDE.md` - setup, dashboard, upload, and beginner explanations
-- `ins.md` - GitHub push checklist and Streamlit deployment walkthrough
+- `tests/` - focused automated checks for cleaning, upload processing, and custom rules
 - `sql/` - reusable business-analysis queries
 
 ## Data and Statuses
